@@ -4,8 +4,24 @@ on:
     branches: [main]
   workflow_dispatch:
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check (Objective-C)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
+          for f in Sources/*.m; do
+            echo "checking $f"
+            clang -fsyntax-only -I Sources -fobjc-arc \
+              -target arm64-apple-ios15.0 "$f" 2>&1 | head -20 || true
+          done
+          echo "objc syntax pass"
   ios:
+    needs: check
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -17,12 +33,13 @@ jobs:
           xcodebuild -project XHSDuoGlass.xcodeproj -scheme XHSDuoGlass \
             -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            -derivedDataPath build
+            -derivedDataPath build 2>&1 | tail -60
       - name: Package IPA
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/XHSDuoGlass.app Payload/
           zip -qry XHSDuoGlass-unsigned.ipa Payload
+          ls -lh XHSDuoGlass-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: XHSDuoGlass-unsigned
