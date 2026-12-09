@@ -1,0 +1,11 @@
+name: test
+on: workflow_dispatch
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "actions ok" && uname -a
+  mac:
+    runs-on: macos-14
+    steps:
+      - run: echo "mac ok" && sw_vers
