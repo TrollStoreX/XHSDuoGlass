@@ -21,9 +21,13 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <stdlib.h>
-// SDK 不带 xpc 头，只用到类型和 xpc_string_create。
+// 新 SDK 已带 xpc 头；旧 SDK 需要自己声明。
+#if __has_include(<xpc/xpc.h>)
+#import <xpc/xpc.h>
+#else
 typedef void *xpc_object_t;
 extern xpc_object_t xpc_string_create(const char *string);
+#endif
 #include <sys/stat.h>
 #include "worse_query.h"
 
