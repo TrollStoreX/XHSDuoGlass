@@ -7,11 +7,45 @@
 
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <errno.h>
 #include <string.h>
 
 static NSString *const kRepresentationSuffix = @".representation";
 static const NSUInteger kMaxBackups = 10;
+
+/// 沙盒扩展只保证 open/read/write 可用，NSFileManager 枚举会失败，所以统一走 POSIX。
+static NSData *XHSReadData(NSString *path) {
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return nil;
+    NSMutableData *out = [NSMutableData data];
+    uint8_t buffer[65536];
+    ssize_t n = 0;
+    while ((n = read(fd, buffer, sizeof(buffer))) > 0) {
+        [out appendBytes:buffer length:(NSUInteger)n];
+    }
+    close(fd);
+    return n < 0 ? nil : out;
+}
+
+static BOOL XHSWriteData(NSData *data, NSString *path) {
+    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC, 0700);
+    if (fd < 0) return NO;
+    const uint8_t *cursor = data.bytes;
+    NSUInteger remaining = data.length;
+    BOOL ok = YES;
+    while (remaining) {
+        ssize_t w = write(fd, cursor, remaining);
+        if (w <= 0) { ok = NO; break; }
+        cursor += w;
+        remaining -= (NSUInteger)w;
+    }
+    if (ok) fsync(fd);
+    close(fd);
+    return ok;
+}
 
 @implementation XHSWriteResult
 + (instancetype)ok:(NSString *)message paths:(NSArray<NSString *> *)paths {
@@ -109,7 +143,7 @@ static BOOL XHSSetLock(NSString *path, BOOL locked) {
 #pragma mark - 读
 
 + (NSDictionary<NSString *, id> *)loadConfig:(NSString *)path error:(NSError **)error {
-    NSData *data = [NSData dataWithContentsOfFile:path options:0 error:error];
+    NSData *data = XHSReadData(path);
     if (!data.length) return nil;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
     return [obj isKindOfClass:NSDictionary.class] ? obj : nil;
@@ -130,8 +164,13 @@ static BOOL XHSSetLock(NSString *path, BOOL locked) {
 
 + (NSArray<XHSConfigFile *> *)filesInDirectory:(NSString *)dir {
     NSMutableArray<XHSConfigFile *> *files = [NSMutableArray array];
-    NSArray<NSString *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
-    for (NSString *name in items) {
+    DIR *dp = opendir(dir.fileSystemRepresentation);
+    if (!dp) return files;
+
+    struct dirent *entry = NULL;
+    while ((entry = readdir(dp)) != NULL) {
+        if (entry->d_name[0] == '.') continue;
+        NSString *name = [NSString stringWithUTF8String:entry->d_name];
         if (![name hasSuffix:kRepresentationSuffix]) continue;
         NSString *path = [dir stringByAppendingPathComponent:name];
         XHSConfigFile *f = [XHSConfigFile new];
@@ -143,6 +182,8 @@ static BOOL XHSSetLock(NSString *path, BOOL locked) {
         f.glassOnCount = cfg ? [self glassOnCountInConfig:cfg] : 0;
         [files addObject:f];
     }
+    closedir(dp);
+
     [files sortUsingComparator:^NSComparisonResult(XHSConfigFile *a, XHSConfigFile *b) {
         return [a.name compare:b.name];
     }];
@@ -198,8 +239,8 @@ static NSString *XHSWriteBackup(NSData *data, NSString *fileName) {
     }
 
     NSError *error = nil;
-    NSData *original = [NSData dataWithContentsOfFile:path options:0 error:&error];
-    if (!original.length) return [XHSWriteResult fail:@"读取失败"];
+    NSData *original = XHSReadData(path);
+    if (!original.length) return [XHSWriteResult fail:@"读取失败（沙盒权限不足）"];
 
     NSString *text = [[NSString alloc] initWithData:original encoding:NSUTF8StringEncoding];
     if (!text.length) return [XHSWriteResult fail:@"不是 UTF-8 文本"];
@@ -255,7 +296,7 @@ static NSString *XHSWriteBackup(NSData *data, NSString *fileName) {
     BOOL wasLocked = XHSFileLocked(path);
     if (wasLocked) XHSSetLock(path, NO);
 
-    BOOL ok = [output writeToFile:path atomically:YES];
+    BOOL ok = XHSWriteData(output, path);
     if (!ok) {
         XHSSetLock(path, wasLocked);
         return [XHSWriteResult fail:@"写入失败（小红书可能正在运行）"];
@@ -286,7 +327,7 @@ static NSString *XHSWriteBackup(NSData *data, NSString *fileName) {
     BOOL wasLocked = XHSFileLocked(path);
     if (wasLocked) XHSSetLock(path, NO);
 
-    if (![data writeToFile:path atomically:YES]) {
+    if (!XHSWriteData(data, path)) {
         if (wasLocked) XHSSetLock(path, YES);
         return [XHSWriteResult fail:@"还原失败"];
     }

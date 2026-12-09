@@ -76,6 +76,7 @@ final class AppModel: ObservableObject {
         appendLine("配置目录：\(first)")
 
         let list = XHSConfigStore.files(in: first)
+        appendLine("扫描到 \(list.count) 个 .representation 快照")
         files = list.map {
             GlassFileInfo(name: $0.name, path: $0.path,
                           keyCount: $0.keyCount, glassOn: $0.glassOnCount, locked: $0.locked)
@@ -101,6 +102,10 @@ final class AppModel: ObservableObject {
         busy = true
         defer { busy = false }
 
+        if files.isEmpty {
+            appendLine("❌ 没有找到 .representation 快照，无法写入")
+            return
+        }
         let booleans = XHSConfigStore.profileBooleans()
         var okCount = 0
         for f in files {
@@ -123,6 +128,10 @@ final class AppModel: ObservableObject {
         busy = true
         defer { busy = false }
 
+        if files.isEmpty {
+            appendLine("❌ 没有找到 .representation 快照")
+            return
+        }
         for f in files {
             let r = XHSConfigStore.disableAll(inPath: f.path, locked: lockAfterWrite)
             appendLine(r.ok ? "✅ \(f.name)：\(r.message)" : "❌ \(f.name)：\(r.message)")
