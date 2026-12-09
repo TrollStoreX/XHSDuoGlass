@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   ios:
-    runs-on: macos-13
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
