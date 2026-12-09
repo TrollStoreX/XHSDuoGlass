@@ -6,6 +6,6 @@ jobs:
     steps:
       - run: echo "actions ok" && uname -a
   mac:
-    runs-on: macos-14
+    runs-on: macos-13
     steps:
       - run: echo "mac ok" && sw_vers
