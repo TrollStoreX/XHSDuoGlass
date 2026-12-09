@@ -163,15 +163,39 @@ static BOOL XHSSetLock(NSString *path, BOOL locked) {
 }
 
 + (NSArray<XHSConfigFile *> *)filesInDirectory:(NSString *)dir {
-    NSMutableArray<XHSConfigFile *> *files = [NSMutableArray array];
-    DIR *dp = opendir(dir.fileSystemRepresentation);
-    if (!dp) return files;
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
 
-    struct dirent *entry = NULL;
-    while ((entry = readdir(dp)) != NULL) {
-        if (entry->d_name[0] == '.') continue;
-        NSString *name = [NSString stringWithUTF8String:entry->d_name];
-        if (![name hasSuffix:kRepresentationSuffix]) continue;
+    // 沙盒扩展下 readdir 可能被拦，但 open 可用；文件名是固定的，直接探测。
+    NSArray<NSString *> *known = @[
+        @"storage.infra.configCenter.representation",
+        @"storage.infra.experiment.representation",
+        @"XYStoragePrivateData.representation",
+    ];
+    for (NSString *candidate in known) {
+        NSString *probe = [dir stringByAppendingPathComponent:candidate];
+        int fd = open(probe.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            close(fd);
+            [names addObject:candidate];
+        }
+    }
+
+    // 兜底：能枚举就枚举。
+    if (names.count == 0) {
+        DIR *dp = opendir(dir.fileSystemRepresentation);
+        if (dp) {
+            struct dirent *entry = NULL;
+            while ((entry = readdir(dp)) != NULL) {
+                if (entry->d_name[0] == '.') continue;
+                NSString *name = [NSString stringWithUTF8String:entry->d_name];
+                if ([name hasSuffix:kRepresentationSuffix]) [names addObject:name];
+            }
+            closedir(dp);
+        }
+    }
+
+    NSMutableArray<XHSConfigFile *> *files = [NSMutableArray array];
+    for (NSString *name in names) {
         NSString *path = [dir stringByAppendingPathComponent:name];
         XHSConfigFile *f = [XHSConfigFile new];
         f.path = path;
@@ -182,7 +206,6 @@ static BOOL XHSSetLock(NSString *path, BOOL locked) {
         f.glassOnCount = cfg ? [self glassOnCountInConfig:cfg] : 0;
         [files addObject:f];
     }
-    closedir(dp);
 
     [files sortUsingComparator:^NSComparisonResult(XHSConfigFile *a, XHSConfigFile *b) {
         return [a.name compare:b.name];
